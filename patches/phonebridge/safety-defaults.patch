@@ -1,7 +1,7 @@
 diff --git a/app/src/store.rs b/app/src/store.rs
 --- a/app/src/store.rs
 +++ b/app/src/store.rs
-@@ -54,7 +54,7 @@ impl Default for Settings {
+@@ -62,7 +62,10 @@ impl Default for Settings {
              microphone: None,
              speaker: None,
 -            mute_phone_mic: true,
@@ -15,8 +15,7 @@ diff --git a/app/src/store.rs b/app/src/store.rs
 diff --git a/ui/index.html b/ui/index.html
 --- a/ui/index.html
 +++ b/ui/index.html
-@@ -218,7 +218,7 @@
-         <p class="fine result hidden" id="audio-result"></p>
+@@ -222,7 +222,7 @@
          <label class="field"><span>Microphone</span><select id="microphone"></select></label>
          <label class="field"><span>Speaker or headset</span><select id="speaker"></select></label>
 -        <label class="check"><input type="checkbox" id="mute-phone-mic" /> Mute the phone's own microphone while this Mac carries the call</label>
