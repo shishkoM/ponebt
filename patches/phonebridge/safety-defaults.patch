@@ -1,0 +1,24 @@
+diff --git a/app/src/store.rs b/app/src/store.rs
+--- a/app/src/store.rs
++++ b/app/src/store.rs
+@@ -54,7 +54,7 @@ impl Default for Settings {
+             microphone: None,
+             speaker: None,
+-            mute_phone_mic: true,
++            // This uses an undocumented, vendor-specific Android audio HAL parameter.
++            // Keep it opt-in: if the helper is killed unexpectedly, a device may not
++            // restore its microphone state until the call or audio service resets.
++            mute_phone_mic: false,
+             contacts: true,
+             ringtone: true,
+             ringer_device: None,
+diff --git a/ui/index.html b/ui/index.html
+--- a/ui/index.html
++++ b/ui/index.html
+@@ -218,7 +218,7 @@
+         <p class="fine result hidden" id="audio-result"></p>
+         <label class="field"><span>Microphone</span><select id="microphone"></select></label>
+         <label class="field"><span>Speaker or headset</span><select id="speaker"></select></label>
+-        <label class="check"><input type="checkbox" id="mute-phone-mic" /> Mute the phone's own microphone while this Mac carries the call</label>
++        <label class="check"><input type="checkbox" id="mute-phone-mic" /> Experimental: mute the phone's own microphone (supported phones only)</label>
+         <label class="check"><input type="checkbox" id="remote-calls" /> When Bluetooth isn't connected, make and answer calls over this connection</label>
