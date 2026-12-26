@@ -1,4 +1,4 @@
-name: Build PhoneBT macOS installer
+name: Build PhoneBridge macOS installer
 
 on:
   push:
@@ -11,80 +11,57 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - name: Checkout installer repository
+      - name: Check out installer repository
         uses: actions/checkout@v4
 
-      - name: Clone upstream PhoneBT
-        run: git clone --depth 1 https://github.com/icoainc/phonebt.git phonebt-src
-
-      - name: Apply and verify HFP event-listener ordering fix
-        working-directory: phonebt-src
-        shell: bash
+      - name: Check out PhoneBridge source
         run: |
-          python3 <<'PY'
-          from pathlib import Path
+          git clone https://github.com/AbinMadathil07/PhoneBridge.git phonebridge-src
+          cd phonebridge-src
+          git checkout 11fc10069d12b4d08f9c79ec98a8349f32cb12db
+          test "$(git rev-parse HEAD)" = "11fc10069d12b4d08f9c79ec98a8349f32cb12db"
 
-          path = Path("Sources/HFPCore/HFPDevice.swift")
-          source = path.read_text()
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: phonebridge-src/package-lock.json
 
-          old = """        // connect() initiates SLC (Service Level Connection) automatically
-                  device.connect()
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
-                  // Wait for connection event with timeout
-                  let stream = eventStream.makeStream()"""
+      - name: Install frontend dependencies
+        working-directory: phonebridge-src
+        run: npm ci
 
-          new = """        // Subscribe before initiating the connection so an early delegate
-                  // callback cannot be missed.
-                  let stream = eventStream.makeStream()
+      - name: Build unsigned macOS app and DMG
+        working-directory: phonebridge-src
+        run: npm run build
 
-                  // connect() initiates SLC (Service Level Connection) automatically
-                  device.connect()"""
-
-          count = source.count(old)
-          if count != 1:
-              raise SystemExit(
-                  f"Expected exactly one unpatched connect block, found {count}; "
-                  "refusing to build an unverified source tree."
-              )
-
-          path.write_text(source.replace(old, new, 1))
-          patched = path.read_text()
-          stream_pos = patched.index("let stream = eventStream.makeStream()")
-          connect_pos = patched.index("device.connect()", stream_pos)
-          if stream_pos >= connect_pos:
-              raise SystemExit("HFP fix verification failed: stream is not created before connect().")
-          print("Verified: event stream subscription is created before device.connect().")
-          PY
-
-      - name: Build release binary
-        working-directory: phonebt-src
-        run: swift build -c release
-
-      - name: Package macOS installer
-        working-directory: phonebt-src
+      - name: Verify and checksum installer
+        working-directory: phonebridge-src
         shell: bash
         run: |
           set -euo pipefail
-          BIN=".build/release/PhoneBT"
-          test -x "$BIN"
-          ROOT="$GITHUB_WORKSPACE/pkgroot"
-          mkdir -p "$ROOT/usr/local/bin"
-          install -m 755 "$BIN" "$ROOT/usr/local/bin/PhoneBT"
-          pkgbuild \
-            --root "$ROOT" \
-            --identifier "com.shishkom.phonebt" \
-            --version "1.0.0" \
-            --install-location "/" \
-            "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
-          file "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
-          shasum -a 256 "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
+          DMG_DIR="target/release/bundle/dmg"
+          APP_DIR="target/release/bundle/macos"
+          find target/release/bundle -maxdepth 3 -type f -print
+          test -d "$APP_DIR/PhoneBridge.app"
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' -type f | head -n 1)"
+          test -n "$DMG"
+          shasum -a 256 "$DMG" > "$DMG_DIR/SHA256SUMS.txt"
+          file "$DMG"
+          cat "$DMG_DIR/SHA256SUMS.txt"
 
-      - name: Upload installer
+      - name: Upload PhoneBridge installer
         uses: actions/upload-artifact@v4
         with:
-          name: PhoneBT-macOS-installer
-          path: PhoneBT-macOS.pkg
+          name: PhoneBridge-macOS-installer
+          path: |
+            phonebridge-src/target/release/bundle/dmg/*.dmg
+            phonebridge-src/target/release/bundle/dmg/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
