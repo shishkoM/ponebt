@@ -11,13 +11,14 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out installer repository
         uses: actions/checkout@v4
 
       - name: Check out PhoneBridge source
         run: |
+          set -euo pipefail
           git clone https://github.com/AbinMadathil07/PhoneBridge.git phonebridge-src
           cd phonebridge-src
           git checkout 11fc10069d12b4d08f9c79ec98a8349f32cb12db
@@ -30,8 +31,41 @@ jobs:
           cache: npm
           cache-dependency-path: phonebridge-src/package-lock.json
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: phonebridge-src -> phonebridge-src/target
+
+      - name: Test Android helper source
+        working-directory: phonebridge-src
+        run: sh scripts/test-android-helper.sh
+
+      - name: Rebuild embedded Android helper from reviewed source
+        working-directory: phonebridge-src
+        run: |
+          set -euo pipefail
+          sh scripts/build-android-helper.sh
+          jar tf android/helper/phonebridge-helper.jar | grep -q 'dev/abin/phonebridge/Main.class'
+          shasum -a 256 android/helper/phonebridge-helper.jar
+
+      - name: Run Rust workspace tests
+        working-directory: phonebridge-src
+        run: cargo test --workspace
 
       - name: Install frontend dependencies
         working-directory: phonebridge-src
