@@ -23,8 +23,28 @@ jobs:
           cd phonebridge-src
           git checkout 11fc10069d12b4d08f9c79ec98a8349f32cb12db
           test "$(git rev-parse HEAD)" = "11fc10069d12b4d08f9c79ec98a8349f32cb12db"
-          git apply --check ../patches/phonebridge/safety-defaults.patch
-          git apply ../patches/phonebridge/safety-defaults.patch
+          python3 - <<'PY'
+          from pathlib import Path
+
+          replacements = {
+              "app/src/store.rs": (
+                  "            mute_phone_mic: true,",
+                  "            // Vendor-specific Android audio HAL parameter; keep opt-in.\\n"
+                  "            // If the helper exits unexpectedly, some devices may not restore it.\\n"
+                  "            mute_phone_mic: false,"
+              ),
+              "ui/index.html": (
+                  'id="mute-phone-mic" /> Mute the phone\'s own microphone while this Mac carries the call',
+                  'id="mute-phone-mic" /> Experimental: mute the phone\'s own microphone (supported phones only)'
+              ),
+          }
+          for filename, (old, new) in replacements.items():
+              path = Path(filename)
+              source = path.read_text()
+              if source.count(old) != 1:
+                  raise SystemExit(f"Expected exactly one occurrence of safety setting in {filename}")
+              path.write_text(source.replace(old, new, 1))
+          PY
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
