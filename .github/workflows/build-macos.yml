@@ -1,49 +1,55 @@
 name: Build PhoneBridge macOS installer
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: phonebridge-macos-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    name: Build and verify PhoneBridge
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - name: Check out installer repository
+      - name: Checkout installer repository
         uses: actions/checkout@v4
 
-      - name: Check out PhoneBridge source
+      - name: Checkout pinned PhoneBridge source
+        shell: bash
         run: |
           set -euo pipefail
-          git clone https://github.com/AbinMadathil07/PhoneBridge.git phonebridge-src
-          cd phonebridge-src
-          git checkout 11fc10069d12b4d08f9c79ec98a8349f32cb12db
-          test "$(git rev-parse HEAD)" = "11fc10069d12b4d08f9c79ec98a8349f32cb12db"
+          git clone --no-checkout https://github.com/AbinMadathil07/PhoneBridge.git phonebridge-src
+          git -C phonebridge-src fetch --depth 1 origin 11fc10069d12b4d08f9c79ec98a8349f32cb12db
+          git -C phonebridge-src checkout --detach FETCH_HEAD
+          test "$(git -C phonebridge-src rev-parse HEAD)" = "11fc10069d12b4d08f9c79ec98a8349f32cb12db"
+
+      - name: Apply conservative microphone default
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
 
-          replacements = {
-              "app/src/store.rs": (
-                  "            mute_phone_mic: true,",
-                  "            // Vendor-specific Android audio HAL parameter; keep opt-in.\\n"
-                  "            // If the helper exits unexpectedly, some devices may not restore it.\\n"
-                  "            mute_phone_mic: false,"
-              ),
-              "ui/index.html": (
-                  'id="mute-phone-mic" /> Mute the phone\'s own microphone while this Mac carries the call',
-                  'id="mute-phone-mic" /> Experimental: mute the phone\'s own microphone (supported phones only)'
-              ),
-          }
-          for filename, (old, new) in replacements.items():
-              path = Path(filename)
-              source = path.read_text()
-              if source.count(old) != 1:
-                  raise SystemExit(f"Expected exactly one occurrence of safety setting in {filename}")
-              path.write_text(source.replace(old, new, 1))
+          p = Path("phonebridge-src/app/src/store.rs")
+          s = p.read_text()
+          old = "            mute_phone_mic: true,"
+          if s.count(old) != 1:
+              raise SystemExit("Expected exactly one default microphone-mute setting")
+          p.write_text(s.replace(old, "            mute_phone_mic: false,", 1))
+
+          p = Path("phonebridge-src/ui/index.html")
+          s = p.read_text()
+          old = "Mute the phone's own microphone while this Mac carries the call"
+          if s.count(old) != 1:
+              raise SystemExit("Expected exactly one microphone-mute label")
+          p.write_text(s.replace(old, "Experimental: mute the phone's own microphone (supported phones only)", 1))
           PY
 
       - name: Set up Node.js
@@ -53,7 +59,7 @@ jobs:
           cache: npm
           cache-dependency-path: phonebridge-src/package-lock.json
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -62,57 +68,70 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android build tools
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
 
-      - name: Set up Rust
+      - name: Set up stable Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust dependencies
+      - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: phonebridge-src -> phonebridge-src/target
+          workspaces: |
+            phonebridge-src -> phonebridge-src/target
 
-      - name: Test Android helper source
+      - name: Test Android helper Java sources
         working-directory: phonebridge-src
-        run: sh scripts/test-android-helper.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          sh scripts/test-android-helper.sh
 
-      - name: Rebuild embedded Android helper from reviewed source
+      - name: Build Android helper from source
         working-directory: phonebridge-src
+        shell: bash
         run: |
           set -euo pipefail
           sh scripts/build-android-helper.sh
+          test -s android/helper/phonebridge-helper.jar
           jar tf android/helper/phonebridge-helper.jar | grep -q 'dev/abin/phonebridge/Main.class'
           shasum -a 256 android/helper/phonebridge-helper.jar
 
-      - name: Run Rust workspace tests
+      - name: Test Rust workspace
         working-directory: phonebridge-src
+        shell: bash
         run: cargo test --workspace
 
       - name: Install frontend dependencies
         working-directory: phonebridge-src
         run: npm ci
 
-      - name: Build unsigned macOS app and DMG
-        working-directory: phonebridge-src
-        run: npm run build
-
-      - name: Verify and checksum installer
+      - name: Build macOS app and DMG
         working-directory: phonebridge-src
         shell: bash
         run: |
           set -euo pipefail
-          DMG_DIR="target/release/bundle/dmg"
-          APP_DIR="target/release/bundle/macos"
-          find target/release/bundle -maxdepth 3 -type f -print
-          test -d "$APP_DIR/PhoneBridge.app"
-          DMG="$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' -type f | head -n 1)"
-          test -n "$DMG"
-          shasum -a 256 "$DMG" > "$DMG_DIR/SHA256SUMS.txt"
-          file "$DMG"
-          cat "$DMG_DIR/SHA256SUMS.txt"
+          npm run build
 
-      - name: Upload PhoneBridge installer
+      - name: Verify app and installer
+        working-directory: phonebridge-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          find target/release/bundle -maxdepth 3 -type f -print
+          test -d target/release/bundle/macos/PhoneBridge.app
+          DMG="$(find target/release/bundle/dmg -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          test -n "$DMG"
+          shasum -a 256 "$DMG" | tee target/release/bundle/dmg/SHA256SUMS.txt
+          file "$DMG"
+
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: PhoneBridge-macOS-installer
