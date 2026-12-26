@@ -72,7 +72,6 @@ jobs:
           ROOT="$GITHUB_WORKSPACE/pkgroot"
           mkdir -p "$ROOT/usr/local/bin"
           install -m 755 "$BIN" "$ROOT/usr/local/bin/PhoneBT"
-          ln -s PhoneBT "$ROOT/usr/local/bin/phonebt"
           pkgbuild \
             --root "$ROOT" \
             --identifier "com.shishkom.phonebt" \
