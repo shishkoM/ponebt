@@ -1,0 +1,91 @@
+name: Build PhoneBT macOS installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout installer repository
+        uses: actions/checkout@v4
+
+      - name: Clone upstream PhoneBT
+        run: git clone --depth 1 https://github.com/icoainc/phonebt.git phonebt-src
+
+      - name: Apply and verify HFP event-listener ordering fix
+        working-directory: phonebt-src
+        shell: bash
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+
+          path = Path("Sources/HFPCore/HFPDevice.swift")
+          source = path.read_text()
+
+          old = """        // connect() initiates SLC (Service Level Connection) automatically
+                  device.connect()
+
+                  // Wait for connection event with timeout
+                  let stream = eventStream.makeStream()"""
+
+          new = """        // Subscribe before initiating the connection so an early delegate
+                  // callback cannot be missed.
+                  let stream = eventStream.makeStream()
+
+                  // connect() initiates SLC (Service Level Connection) automatically
+                  device.connect()"""
+
+          count = source.count(old)
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one unpatched connect block, found {count}; "
+                  "refusing to build an unverified source tree."
+              )
+
+          path.write_text(source.replace(old, new, 1))
+          patched = path.read_text()
+          stream_pos = patched.index("let stream = eventStream.makeStream()")
+          connect_pos = patched.index("device.connect()", stream_pos)
+          if stream_pos >= connect_pos:
+              raise SystemExit("HFP fix verification failed: stream is not created before connect().")
+          print("Verified: event stream subscription is created before device.connect().")
+          PY
+
+      - name: Build release binary
+        working-directory: phonebt-src
+        run: swift build -c release
+
+      - name: Package macOS installer
+        working-directory: phonebt-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=".build/release/PhoneBT"
+          test -x "$BIN"
+          ROOT="$GITHUB_WORKSPACE/pkgroot"
+          mkdir -p "$ROOT/usr/local/bin"
+          install -m 755 "$BIN" "$ROOT/usr/local/bin/PhoneBT"
+          ln -s PhoneBT "$ROOT/usr/local/bin/phonebt"
+          pkgbuild \
+            --root "$ROOT" \
+            --identifier "com.shishkom.phonebt" \
+            --version "1.0.0" \
+            --install-location "/" \
+            "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
+          file "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
+          shasum -a 256 "$GITHUB_WORKSPACE/PhoneBT-macOS.pkg"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhoneBT-macOS-installer
+          path: PhoneBT-macOS.pkg
+          if-no-files-found: error
+          retention-days: 30
