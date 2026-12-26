@@ -68,9 +68,16 @@ jobs:
         working-directory: phonebridge-src
         run: |
           set -euo pipefail
+          # The helper build script selects the newest SDK directory. Remove
+          # preinstalled preview SDKs so it uses the stable API 36 toolchain.
+          rm -rf "$ANDROID_HOME/platforms/android-38.0-beta1"
+          rm -rf "$ANDROID_HOME/build-tools/37.0.0"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/d8"
           sh scripts/build-android-helper.sh
           test -s android/helper/phonebridge-helper.jar
-          jar tf android/helper/phonebridge-helper.jar | grep -q 'dev/abin/phonebridge/Main.class'
+          # D8 emits a dex JAR (classes.dex), not a Java class-file JAR.
+          unzip -l android/helper/phonebridge-helper.jar | grep -q 'classes.dex'
           shasum -a 256 android/helper/phonebridge-helper.jar
 
       - name: Run Rust workspace tests
