@@ -23,6 +23,8 @@ jobs:
           cd phonebridge-src
           git checkout 11fc10069d12b4d08f9c79ec98a8349f32cb12db
           test "$(git rev-parse HEAD)" = "11fc10069d12b4d08f9c79ec98a8349f32cb12db"
+          git apply --check ../patches/phonebridge/safety-defaults.patch
+          git apply ../patches/phonebridge/safety-defaults.patch
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
